@@ -52,7 +52,7 @@
     <button id="btnTrocar" class="primary" disabled>Trocar imagens</button>
     <div id="stTroca" class="status"></div>
   </div>
-  <p class="dica">Versão 2026-12-02. Selecione no board o frame ou as imagens e clique em 1. Depois escolha os arquivos novos (.jpg ou .png). Clique numa linha da lista para ver a imagem no board.</p>
+  <p class="dica">Versão 2026-12-02b. Selecione no board o frame ou as imagens e clique em 1. Depois escolha os arquivos novos (.jpg ou .png). Clique numa linha da lista para ver a imagem no board.</p>
   <ol id="lista" class="pares"></ol>
   <div class="respiro"></div>
 
@@ -272,6 +272,25 @@ function lerComoDataUrl(file) {
   });
 }
 
+// Envia a imagem tentando manter o nome do arquivo.
+// A imagem vai como "data URL", que não leva nome de arquivo, e por isso o Miro
+// batizava como image1, image2... Aqui o nome vai em dois lugares: no título da
+// imagem e num parâmetro "name" da data URL. Se o Miro recusar o parâmetro,
+// manda de novo sem ele, para a troca nunca falhar por causa do nome.
+async function enviar(it, url, nome) {
+  try { it.title = nome; } catch (e) {}
+  const comNome = url.replace(/^data:([^;,]+)/, (m, tipo) => `data:${tipo};name=${encodeURIComponent(nome)}`);
+  try {
+    it.url = comNome;
+    await it.sync();
+    return;
+  } catch (e) {
+    // segue para a tentativa sem o nome na data URL
+  }
+  it.url = url;
+  await it.sync();
+}
+
 // JPG fora do padrão comum (ex.: CMYK exportado do Photoshop/InDesign, que começa com o
 // marcador Adobe) é recusado pela troca do Miro. Olha os primeiros bytes do arquivo.
 async function precisaConverter(file) {
@@ -334,15 +353,13 @@ async function trocar() {
       const converter = await precisaConverter(a.file);
       if (converter) status($('stTroca'), `Convertendo ${a.nome} para um formato aceito pelo Miro...`);
       try {
-        it.url = converter ? await converterParaPadrao(a.file) : await lerComoDataUrl(a.file);
-        await it.sync();
+        await enviar(it, converter ? await converterParaPadrao(a.file) : await lerComoDataUrl(a.file), a.nome);
       } catch (e1) {
         if (converter) throw e1;
         // o Miro recusou o arquivo original: converte e tenta uma vez mais
         status($('stTroca'), `Convertendo ${a.nome} para um formato aceito pelo Miro...`);
         try {
-          it.url = await converterParaPadrao(a.file);
-          await it.sync();
+          await enviar(it, await converterParaPadrao(a.file), a.nome);
         } catch (e2) {
           throw new Error(`${e1 && e1.message ? e1.message : e1}\n(Também tentei converter a imagem: ${e2 && e2.message ? e2.message : e2})`);
         }
