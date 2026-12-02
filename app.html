@@ -52,7 +52,7 @@
     <button id="btnTrocar" class="primary" disabled>Trocar imagens</button>
     <div id="stTroca" class="status"></div>
   </div>
-  <p class="dica">Selecione no board o frame ou as imagens e clique em 1. Depois escolha os arquivos novos (.jpg ou .png). Clique numa linha da lista para ver a imagem no board.</p>
+  <p class="dica">Versão 2026-12-02. Selecione no board o frame ou as imagens e clique em 1. Depois escolha os arquivos novos (.jpg ou .png). Clique numa linha da lista para ver a imagem no board.</p>
   <ol id="lista" class="pares"></ol>
   <div class="respiro"></div>
 
@@ -272,6 +272,19 @@ function lerComoDataUrl(file) {
   });
 }
 
+// JPG fora do padrão comum (ex.: CMYK exportado do Photoshop/InDesign, que começa com o
+// marcador Adobe) é recusado pela troca do Miro. Olha os primeiros bytes do arquivo.
+async function precisaConverter(file) {
+  try {
+    const b = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    const jpg = b[0] === 0xFF && b[1] === 0xD8;
+    const png = b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47;
+    if (png) return false;
+    if (jpg) return !(b[2] === 0xFF && (b[3] === 0xE0 || b[3] === 0xE1)); // só JFIF/EXIF vão direto
+    return true; // nem JPG nem PNG de verdade, apesar da extensão
+  } catch (e) { return false; }
+}
+
 // Converte a imagem para um JPG/PNG padrão (RGB), desenhando num canvas.
 // Usado quando o Miro recusa o arquivo original: o caso comum é JPG em CMYK,
 // exportado para impressão, que o navegador abre mas o Miro não aceita.
@@ -286,7 +299,7 @@ async function converterParaPadrao(file) {
       el.src = URL.createObjectURL(file);
     });
   }
-  const lado = 8000; // limite de segurança para imagens gigantes
+  const lado = 4096; // lado máximo na conversão (suficiente para revisão no board)
   const k = Math.min(1, lado / Math.max(img.width, img.height));
   const c = document.createElement('canvas');
   c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
@@ -318,15 +331,21 @@ async function trocar() {
     linhas[i].scrollIntoView({ block: 'nearest' });
     try {
       const largura = it.width;
+      const converter = await precisaConverter(a.file);
+      if (converter) status($('stTroca'), `Convertendo ${a.nome} para um formato aceito pelo Miro...`);
       try {
-        it.url = await lerComoDataUrl(a.file);
+        it.url = converter ? await converterParaPadrao(a.file) : await lerComoDataUrl(a.file);
         await it.sync();
       } catch (e1) {
-        // o Miro recusou o formato do arquivo: converte e tenta de novo
-        if (!/unsupported file type|cannot upload image/i.test(String(e1 && e1.message || e1))) throw e1;
+        if (converter) throw e1;
+        // o Miro recusou o arquivo original: converte e tenta uma vez mais
         status($('stTroca'), `Convertendo ${a.nome} para um formato aceito pelo Miro...`);
-        it.url = await converterParaPadrao(a.file);
-        await it.sync();
+        try {
+          it.url = await converterParaPadrao(a.file);
+          await it.sync();
+        } catch (e2) {
+          throw new Error(`${e1 && e1.message ? e1.message : e1}\n(Também tentei converter a imagem: ${e2 && e2.message ? e2.message : e2})`);
+        }
       }
       const atual = await miro.board.getById(it.id);
       if (atual && typeof largura === 'number' && Math.abs(atual.width - largura) > 1) {
