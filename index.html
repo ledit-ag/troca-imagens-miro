@@ -9,7 +9,8 @@
   <script>
     // Abre o painel lateral quando alguém clica no ícone do app na barra do Miro.
     miro.board.ui.on('icon:click', async () => {
-      await miro.board.ui.openPanel({ url: 'app.html' });
+      // o número no fim do endereço obriga o navegador a buscar sempre a versão mais nova do painel
+      await miro.board.ui.openPanel({ url: 'app.html?v=' + Date.now() });
     });
   </script>
 </body>
