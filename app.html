@@ -261,10 +261,40 @@ function atualizar() {
 function lerComoDataUrl(file) {
   return new Promise((ok, falha) => {
     const r = new FileReader();
-    r.onload = () => ok(r.result);
+    r.onload = () => {
+      // se o arquivo chegar sem tipo, usa o tipo da extensão
+      let url = r.result;
+      if (!/^data:image\//.test(url)) url = url.replace(/^data:[^;,]*/, 'data:' + (/\.png$/i.test(file.name) ? 'image/png' : 'image/jpeg'));
+      ok(url);
+    };
     r.onerror = () => falha(new Error('não consegui ler o arquivo'));
     r.readAsDataURL(file);
   });
+}
+
+// Converte a imagem para um JPG/PNG padrão (RGB), desenhando num canvas.
+// Usado quando o Miro recusa o arquivo original: o caso comum é JPG em CMYK,
+// exportado para impressão, que o navegador abre mas o Miro não aceita.
+async function converterParaPadrao(file) {
+  let img;
+  try { img = await createImageBitmap(file); }
+  catch (e) {
+    img = await new Promise((ok, falha) => {
+      const el = new Image();
+      el.onload = () => ok(el);
+      el.onerror = () => falha(new Error('o navegador não conseguiu abrir a imagem'));
+      el.src = URL.createObjectURL(file);
+    });
+  }
+  const lado = 8000; // limite de segurança para imagens gigantes
+  const k = Math.min(1, lado / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const ctx = c.getContext('2d');
+  const png = /\.png$/i.test(file.name);
+  if (!png) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL(png ? 'image/png' : 'image/jpeg', 0.92);
 }
 
 async function trocar() {
@@ -288,8 +318,16 @@ async function trocar() {
     linhas[i].scrollIntoView({ block: 'nearest' });
     try {
       const largura = it.width;
-      it.url = await lerComoDataUrl(a.file);
-      await it.sync();
+      try {
+        it.url = await lerComoDataUrl(a.file);
+        await it.sync();
+      } catch (e1) {
+        // o Miro recusou o formato do arquivo: converte e tenta de novo
+        if (!/unsupported file type|cannot upload image/i.test(String(e1 && e1.message || e1))) throw e1;
+        status($('stTroca'), `Convertendo ${a.nome} para um formato aceito pelo Miro...`);
+        it.url = await converterParaPadrao(a.file);
+        await it.sync();
+      }
       const atual = await miro.board.getById(it.id);
       if (atual && typeof largura === 'number' && Math.abs(atual.width - largura) > 1) {
         atual.width = largura;
